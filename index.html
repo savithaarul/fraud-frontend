@@ -1,0 +1,1204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>FraudShield — Real-Time Transaction Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* ── Reset & Vars ─────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:        #080b10;
+  --surface:   #0e1420;
+  --surface2:  #141c2e;
+  --border:    #1e2d47;
+  --border2:   #263852;
+  --accent:    #00d4ff;
+  --accent-dim:#004d5e;
+  --green:     #00ff88;
+  --green-dim: #003d21;
+  --amber:     #ffb547;
+  --amber-dim: #3d2a00;
+  --red:       #ff4d6d;
+  --red-dim:   #3d0014;
+  --text:      #cdd6e8;
+  --muted:     #4a6080;
+  --mono:      'IBM Plex Mono', monospace;
+  --display:   'Syne', sans-serif;
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* ── Scanline overlay ─────────────────────────────────────────── */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0,212,255,0.015) 2px,
+    rgba(0,212,255,0.015) 4px
+  );
+  pointer-events: none;
+  z-index: 1000;
+}
+
+/* ── Grid noise texture ───────────────────────────────────────── */
+body::after {
+  content: '';
+  position: fixed; inset: 0;
+  background-image:
+    linear-gradient(rgba(0,212,255,0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,212,255,0.03) 1px, transparent 1px);
+  background-size: 40px 40px;
+  pointer-events: none;
+  z-index: 999;
+}
+
+/* ── Header ───────────────────────────────────────────────────── */
+header {
+  border-bottom: 1px solid var(--border);
+  padding: 0 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 60px;
+  position: sticky; top: 0;
+  background: rgba(8,11,16,0.95);
+  backdrop-filter: blur(12px);
+  z-index: 100;
+}
+
+.logo {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 20px;
+  letter-spacing: -0.02em;
+  color: #fff;
+  display: flex; align-items: center; gap: 10px;
+}
+
+.logo-icon {
+  width: 28px; height: 28px;
+  border: 1.5px solid var(--accent);
+  border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.logo-icon::after {
+  content: '';
+  position: absolute;
+  width: 12px; height: 12px;
+  background: var(--accent);
+  border-radius: 50%;
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { transform: scale(0.6); opacity: 0.7; }
+  50% { transform: scale(1); opacity: 1; }
+}
+
+.logo span { color: var(--accent); }
+
+.header-status {
+  display: flex; align-items: center; gap: 20px;
+}
+
+.status-pill {
+  font-size: 11px; font-weight: 500;
+  padding: 4px 12px;
+  border-radius: 20px;
+  display: flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border2);
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+.status-pill.live {
+  border-color: rgba(0,255,136,0.3);
+  color: var(--green);
+  background: rgba(0,255,136,0.05);
+}
+
+.status-pill.live::before {
+  content: '';
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  animation: blink 1.4s ease-in-out infinite;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.2; }
+}
+
+.header-time {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--mono);
+  letter-spacing: 0.05em;
+}
+
+/* ── Main Layout ──────────────────────────────────────────────── */
+main {
+  display: grid;
+  grid-template-columns: 420px 1fr;
+  grid-template-rows: auto 1fr;
+  gap: 0;
+  min-height: calc(100vh - 60px);
+}
+
+/* ── Left Panel ───────────────────────────────────────────────── */
+.left-panel {
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.panel-title {
+  padding: 20px 24px 16px;
+  font-family: var(--display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 8px;
+}
+
+.panel-title::before {
+  content: '';
+  width: 3px; height: 3px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+/* ── Config bar ───────────────────────────────────────────────── */
+.api-config {
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.api-config label {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.api-input-wrap {
+  display: flex; gap: 8px;
+}
+
+.api-input-wrap input {
+  flex: 1;
+  background: var(--surface2);
+  border: 1px solid var(--border2);
+  border-radius: 6px;
+  padding: 8px 12px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 11px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.api-input-wrap input:focus { border-color: var(--accent); }
+
+.api-input-wrap input::placeholder { color: var(--muted); }
+
+.btn-connect {
+  background: var(--accent-dim);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  letter-spacing: 0.05em;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+
+.btn-connect:hover { background: var(--accent); color: var(--bg); }
+
+/* ── Form ─────────────────────────────────────────────────────── */
+.form-section {
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.form-section-label {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 14px;
+  display: flex; align-items: center; gap: 8px;
+}
+
+.form-section-label::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.field-row.single { grid-template-columns: 1fr; }
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field label {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.field input, .field select {
+  background: var(--surface2);
+  border: 1px solid var(--border2);
+  border-radius: 6px;
+  padding: 9px 12px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s;
+  width: 100%;
+  appearance: none;
+}
+
+.field input:focus, .field select:focus { border-color: var(--accent); }
+.field input::placeholder { color: var(--muted); }
+
+/* ── PCA Section ──────────────────────────────────────────────── */
+.pca-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pca-field {
+  display: flex; flex-direction: column; gap: 3px;
+}
+
+.pca-field label {
+  font-size: 9px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.pca-field input {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  outline: none;
+  width: 100%;
+  transition: border-color 0.15s;
+}
+
+.pca-field input:focus { border-color: var(--accent); }
+
+.pca-hint {
+  font-size: 10px;
+  color: var(--muted);
+  padding: 8px 0 0;
+  line-height: 1.5;
+}
+
+/* ── Demo buttons ─────────────────────────────────────────────── */
+.demo-row {
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--border);
+  display: flex; gap: 8px;
+}
+
+.btn-demo {
+  flex: 1;
+  padding: 9px 0;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  letter-spacing: 0.05em;
+  transition: all 0.15s;
+  border: 1px solid;
+  text-align: center;
+}
+
+.btn-demo.legit {
+  background: var(--green-dim);
+  border-color: rgba(0,255,136,0.3);
+  color: var(--green);
+}
+.btn-demo.legit:hover { background: var(--green); color: var(--bg); }
+
+.btn-demo.fraud {
+  background: var(--red-dim);
+  border-color: rgba(255,77,109,0.3);
+  color: var(--red);
+}
+.btn-demo.fraud:hover { background: var(--red); color: #fff; }
+
+/* ── Submit ───────────────────────────────────────────────────── */
+.submit-area {
+  padding: 20px 24px;
+}
+
+.btn-submit {
+  width: 100%;
+  padding: 14px;
+  background: var(--accent);
+  color: var(--bg);
+  border: none;
+  border-radius: 8px;
+  font-family: var(--display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.2s;
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-submit:hover { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(0,212,255,0.3); }
+.btn-submit:active { transform: translateY(0); }
+.btn-submit:disabled { opacity: 0.5; cursor: wait; }
+
+.btn-submit.loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
+  animation: shimmer 1s infinite;
+}
+
+@keyframes shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+/* ── Right Panel ──────────────────────────────────────────────── */
+.right-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ── Stats row ────────────────────────────────────────────────── */
+.stats-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-bottom: 1px solid var(--border);
+}
+
+.stat-card {
+  padding: 20px 24px;
+  border-right: 1px solid var(--border);
+  position: relative;
+  overflow: hidden;
+}
+
+.stat-card:last-child { border-right: none; }
+
+.stat-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.stat-value {
+  font-family: var(--display);
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1;
+  color: #fff;
+}
+
+.stat-value.green { color: var(--green); }
+.stat-value.red   { color: var(--red); }
+.stat-value.amber { color: var(--amber); }
+.stat-value.accent{ color: var(--accent); }
+
+.stat-sub {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+/* ── Verdict display ──────────────────────────────────────────── */
+.verdict-section {
+  padding: 24px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  gap: 24px;
+  align-items: center;
+}
+
+.verdict-box {
+  flex: 0 0 200px;
+  height: 180px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  position: relative;
+  overflow: hidden;
+  background: var(--surface);
+  transition: all 0.4s ease;
+}
+
+.verdict-box.approved {
+  border-color: rgba(0,255,136,0.4);
+  background: rgba(0,255,136,0.04);
+  box-shadow: 0 0 40px rgba(0,255,136,0.08);
+}
+
+.verdict-box.review {
+  border-color: rgba(255,181,71,0.4);
+  background: rgba(255,181,71,0.04);
+  box-shadow: 0 0 40px rgba(255,181,71,0.08);
+}
+
+.verdict-box.blocked {
+  border-color: rgba(255,77,109,0.4);
+  background: rgba(255,77,109,0.04);
+  box-shadow: 0 0 40px rgba(255,77,109,0.08);
+}
+
+.verdict-label {
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.verdict-label.approved { color: var(--green); }
+.verdict-label.review   { color: var(--amber); }
+.verdict-label.blocked  { color: var(--red); }
+.verdict-label.idle     { color: var(--muted); }
+
+.verdict-score {
+  font-family: var(--mono);
+  font-size: 36px;
+  font-weight: 600;
+  color: #fff;
+  line-height: 1;
+}
+
+.verdict-sub {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* Score bar */
+.score-bar-wrap {
+  flex: 1;
+}
+
+.score-bar-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+
+.score-bar-track {
+  height: 8px;
+  background: var(--surface2);
+  border-radius: 4px;
+  overflow: visible;
+  position: relative;
+  margin-bottom: 6px;
+}
+
+.score-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+  background: linear-gradient(90deg, var(--green), var(--amber), var(--red));
+  background-size: 100% 100%;
+  width: 0%;
+}
+
+.score-bar-thumb {
+  position: absolute;
+  top: -4px;
+  width: 16px; height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--bg);
+  transform: translateX(-50%);
+  transition: left 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+  left: 0%;
+  box-shadow: 0 0 8px rgba(255,255,255,0.4);
+}
+
+.score-bar-markers {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 10px;
+}
+
+.score-bar-zone {
+  display: flex; gap: 16px; margin-top: 14px;
+}
+
+.zone-item {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11px; color: var(--muted);
+}
+
+.zone-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+}
+
+/* Detail metrics */
+.detail-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.metric-chip {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+
+.metric-chip-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.metric-chip-value {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  font-family: var(--display);
+}
+
+/* ── History table ────────────────────────────────────────────── */
+.history-section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.history-header {
+  padding: 16px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.history-title {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  display: flex; align-items: center; gap: 8px;
+}
+
+.history-title::before {
+  content: '';
+  width: 3px; height: 3px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+.btn-clear {
+  font-size: 10px;
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: var(--mono);
+  transition: all 0.15s;
+}
+
+.btn-clear:hover { border-color: var(--red); color: var(--red); }
+
+.table-wrap {
+  flex: 1;
+  overflow-y: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+thead th {
+  padding: 10px 16px;
+  text-align: left;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  position: sticky; top: 0;
+  background: var(--bg);
+  font-weight: 500;
+}
+
+tbody tr {
+  border-bottom: 1px solid var(--border);
+  transition: background 0.15s;
+  animation: row-in 0.3s ease;
+}
+
+@keyframes row-in {
+  from { opacity: 0; transform: translateX(-8px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+tbody tr:hover { background: var(--surface); }
+
+tbody td {
+  padding: 10px 16px;
+  font-size: 12px;
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+.verdict-badge {
+  display: inline-flex;
+  align-items: center; gap: 5px;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.verdict-badge.APPROVED { background: var(--green-dim); color: var(--green); border: 1px solid rgba(0,255,136,0.2); }
+.verdict-badge.REVIEW   { background: var(--amber-dim); color: var(--amber); border: 1px solid rgba(255,181,71,0.2); }
+.verdict-badge.BLOCKED  { background: var(--red-dim);   color: var(--red);   border: 1px solid rgba(255,77,109,0.2); }
+
+.verdict-badge::before {
+  content: '';
+  width: 5px; height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.score-cell { font-family: var(--mono); font-weight: 600; }
+.score-cell.high { color: var(--red); }
+.score-cell.mid  { color: var(--amber); }
+.score-cell.low  { color: var(--green); }
+
+.empty-state {
+  padding: 60px 24px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+/* ── Error toast ──────────────────────────────────────────────── */
+.toast {
+  position: fixed;
+  bottom: 24px; right: 24px;
+  background: var(--red-dim);
+  border: 1px solid rgba(255,77,109,0.4);
+  color: var(--red);
+  padding: 12px 18px;
+  border-radius: 8px;
+  font-size: 12px;
+  max-width: 320px;
+  z-index: 9999;
+  animation: toast-in 0.3s ease;
+  font-family: var(--mono);
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Scrollbar ────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+/* ── Responsive ───────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  main { grid-template-columns: 1fr; grid-template-rows: auto; }
+  .left-panel { border-right: none; border-bottom: 1px solid var(--border); }
+  .stats-row { grid-template-columns: repeat(2, 1fr); }
+  .verdict-section { flex-direction: column; }
+  .verdict-box { flex: none; width: 100%; height: 120px; flex-direction: row; }
+}
+</style>
+</head>
+<body>
+
+<!-- ── Header ─────────────────────────────────────────────────── -->
+<header>
+  <div class="logo">
+    <div class="logo-icon"></div>
+    Fraud<span>Shield</span>
+  </div>
+  <div class="header-status">
+    <div class="status-pill" id="api-status">⬤ disconnected</div>
+    <div class="status-pill live">⬤ live</div>
+    <div class="header-time" id="clock">--:--:--</div>
+  </div>
+</header>
+
+<main>
+  <!-- ── LEFT PANEL ───────────────────────────────────────────── -->
+  <div class="left-panel">
+
+    <div class="panel-title">Transaction Input</div>
+
+    <!-- API URL config -->
+    <div class="api-config">
+      <label>API Endpoint</label>
+      <div class="api-input-wrap">
+        <input type="text" id="api-url"
+          placeholder="https://fraud1-api-lufy.onrender.com/"
+          value="https://your-app.onrender.com"/>
+        <button class="btn-connect" onclick="testConnection()">Test</button>
+      </div>
+    </div>
+
+    <!-- Demo presets -->
+    <div class="demo-row">
+      <button class="btn-demo legit" onclick="loadDemo('legit')">
+        ▶ Load Legit Sample
+      </button>
+      <button class="btn-demo fraud" onclick="loadDemo('fraud')">
+        ▶ Load Fraud Sample
+      </button>
+    </div>
+
+    <!-- Basic fields -->
+    <div class="form-section">
+      <div class="form-section-label">Transaction Details</div>
+
+      <div class="field-row">
+        <div class="field">
+          <label>Amount (EUR)</label>
+          <input type="number" id="f-amount" placeholder="149.62" step="0.01"/>
+        </div>
+        <div class="field">
+          <label>Time (seconds)</label>
+          <input type="number" id="f-time" placeholder="0" step="1"/>
+        </div>
+      </div>
+    </div>
+
+    <!-- PCA features V1-V28 -->
+    <div class="form-section">
+      <div class="form-section-label">PCA Features V1 – V28</div>
+      <div class="pca-grid" id="pca-grid"></div>
+      <p class="pca-hint">
+        These are anonymised PCA components from your training data.<br>
+        Use the demo buttons above to auto-fill realistic values.
+      </p>
+    </div>
+
+    <!-- Submit -->
+    <div class="submit-area">
+      <button class="btn-submit" id="submit-btn" onclick="submitTransaction()">
+        Analyse Transaction
+      </button>
+    </div>
+
+  </div>
+
+  <!-- ── RIGHT PANEL ──────────────────────────────────────────── -->
+  <div class="right-panel">
+
+    <!-- Stats row -->
+    <div class="stats-row">
+      <div class="stat-card">
+        <div class="stat-label">Total Analysed</div>
+        <div class="stat-value accent" id="stat-total">0</div>
+        <div class="stat-sub">transactions</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Approved</div>
+        <div class="stat-value green" id="stat-approved">0</div>
+        <div class="stat-sub" id="stat-approved-pct">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Blocked</div>
+        <div class="stat-value red" id="stat-blocked">0</div>
+        <div class="stat-sub" id="stat-blocked-pct">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Flagged Review</div>
+        <div class="stat-value amber" id="stat-review">0</div>
+        <div class="stat-sub" id="stat-review-pct">—</div>
+      </div>
+    </div>
+
+    <!-- Latest verdict -->
+    <div class="verdict-section">
+      <div class="verdict-box" id="verdict-box">
+        <div class="verdict-score" id="verdict-score">—</div>
+        <div class="verdict-label idle" id="verdict-label">AWAITING INPUT</div>
+        <div class="verdict-sub" id="verdict-sub">submit a transaction to score</div>
+      </div>
+
+      <div class="score-bar-wrap">
+        <div class="score-bar-label">Fraud Probability Score</div>
+        <div class="score-bar-track">
+          <div class="score-bar-fill" id="score-fill"></div>
+          <div class="score-bar-thumb" id="score-thumb"></div>
+        </div>
+        <div class="score-bar-markers">
+          <span>0.0 — Safe</span>
+          <span>0.4</span>
+          <span>0.75</span>
+          <span>1.0 — Fraud</span>
+        </div>
+
+        <div class="score-bar-zone">
+          <div class="zone-item">
+            <div class="zone-dot" style="background:var(--green)"></div>
+            <span>&lt; 0.40 Approved</span>
+          </div>
+          <div class="zone-item">
+            <div class="zone-dot" style="background:var(--amber)"></div>
+            <span>0.40–0.75 Review</span>
+          </div>
+          <div class="zone-item">
+            <div class="zone-dot" style="background:var(--red)"></div>
+            <span>&gt; 0.75 Blocked</span>
+          </div>
+        </div>
+
+        <div class="detail-metrics">
+          <div class="metric-chip">
+            <div class="metric-chip-label">Risk Level</div>
+            <div class="metric-chip-value" id="m-risk">—</div>
+          </div>
+          <div class="metric-chip">
+            <div class="metric-chip-label">Confidence</div>
+            <div class="metric-chip-value" id="m-conf">—</div>
+          </div>
+          <div class="metric-chip">
+            <div class="metric-chip-label">Latency</div>
+            <div class="metric-chip-value" id="m-latency">—</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- History table -->
+    <div class="history-section">
+      <div class="history-header">
+        <div class="history-title">Transaction History</div>
+        <button class="btn-clear" onclick="clearHistory()">Clear</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Time</th>
+              <th>Amount</th>
+              <th>Score</th>
+              <th>Verdict</th>
+              <th>Latency</th>
+            </tr>
+          </thead>
+          <tbody id="history-body">
+            <tr>
+              <td colspan="6">
+                <div class="empty-state">
+                  No transactions yet.<br>
+                  Submit a transaction to see results here.
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+</main>
+
+<script>
+// ── State ──────────────────────────────────────────────────────────────────
+const state = {
+  total: 0, approved: 0, blocked: 0, review: 0,
+  history: []
+};
+
+// ── Clock ──────────────────────────────────────────────────────────────────
+function updateClock() {
+  const now = new Date();
+  document.getElementById('clock').textContent =
+    now.toTimeString().slice(0, 8);
+}
+updateClock();
+setInterval(updateClock, 1000);
+
+// ── Build PCA inputs V1-V28 ────────────────────────────────────────────────
+const pcaGrid = document.getElementById('pca-grid');
+for (let i = 1; i <= 28; i++) {
+  const div = document.createElement('div');
+  div.className = 'pca-field';
+  div.innerHTML = `<label>V${i}</label>
+    <input type="number" id="f-v${i}" placeholder="0.00" step="0.0001"/>`;
+  pcaGrid.appendChild(div);
+}
+
+// ── Demo data ──────────────────────────────────────────────────────────────
+const DEMO = {
+  legit: {
+    Time: -0.69, Amount: 2.69,
+    v: [-1.35, -0.07,  2.54,  1.38, -0.34,  0.46,  0.24,  0.10,
+         0.36,  0.09, -0.55, -0.62, -0.99, -0.31,  1.47, -0.47,
+         0.21,  0.03,  0.40,  0.25, -0.02,  0.28, -0.11,  0.07,
+         0.13, -0.19,  0.13, -0.02]
+  },
+  fraud: {
+    Time: 0.41, Amount: 0.24,
+    v: [-2.31,  1.95,  1.48,  0.17,  0.49, -0.64,  0.09, -0.34,
+         0.55,  2.16,  0.07, -1.27,  0.62,  0.07, -0.31,  0.31,
+        -0.01, -0.44,  0.13, -0.16, -0.08, -0.17, -0.38,  0.36,
+         0.10,  0.02,  0.09,  0.45]
+  }
+};
+
+function loadDemo(type) {
+  const d = DEMO[type];
+  document.getElementById('f-amount').value = d.Amount;
+  document.getElementById('f-time').value   = d.Time;
+  d.v.forEach((val, i) => {
+    document.getElementById(`f-v${i + 1}`).value = val;
+  });
+}
+
+// ── Test connection ────────────────────────────────────────────────────────
+async function testConnection() {
+  const url = document.getElementById('api-url').value.trim();
+  const el   = document.getElementById('api-status');
+  el.textContent = '⟳ testing...';
+  el.className   = 'status-pill';
+  try {
+    const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(5000) });
+    if (res.ok) {
+      el.textContent = '⬤ connected';
+      el.className   = 'status-pill live';
+    } else { throw new Error('bad status'); }
+  } catch {
+    el.textContent = '⬤ unreachable';
+    el.className   = 'status-pill';
+    showToast('Cannot reach API. Check the URL and try again.');
+  }
+}
+
+// ── Collect form values ────────────────────────────────────────────────────
+function getFormData() {
+  const get = id => parseFloat(document.getElementById(id).value) || 0;
+  const payload = { Time: get('f-time'), Amount: get('f-amount') };
+  for (let i = 1; i <= 28; i++) payload[`V${i}`] = get(`f-v${i}`);
+  return payload;
+}
+
+// ── Submit transaction ─────────────────────────────────────────────────────
+async function submitTransaction() {
+  const url = document.getElementById('api-url').value.trim();
+  if (!url || url.includes('your-app')) {
+    showToast('Set your Render API URL first, then click Test.');
+    return;
+  }
+
+  const btn = document.getElementById('submit-btn');
+  btn.disabled = true;
+  btn.classList.add('loading');
+  btn.textContent = 'Analysing...';
+
+  try {
+    const payload = getFormData();
+    const res = await fetch(`${url}/predict`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000)
+    });
+
+    if (!res.ok) throw new Error(`API error ${res.status}`);
+    const data = await res.json();
+    renderResult(data, payload.Amount);
+
+  } catch (err) {
+    showToast(`Request failed: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove('loading');
+    btn.textContent = 'Analyse Transaction';
+  }
+}
+
+// ── Render result ──────────────────────────────────────────────────────────
+function renderResult(data, amount) {
+  const score   = data.fraud_probability;
+  const verdict = data.verdict;
+  const pct     = (score * 100).toFixed(1);
+
+  // Verdict box
+  const box   = document.getElementById('verdict-box');
+  const label = document.getElementById('verdict-label');
+  const scoreEl = document.getElementById('verdict-score');
+  const sub   = document.getElementById('verdict-sub');
+
+  box.className   = `verdict-box ${verdict.toLowerCase()}`;
+  label.className = `verdict-label ${verdict.toLowerCase()}`;
+  label.textContent = verdict;
+  scoreEl.textContent = score.toFixed(4);
+  sub.textContent = `${pct}% fraud probability`;
+
+  // Score bar
+  document.getElementById('score-fill').style.width  = `${pct}%`;
+  document.getElementById('score-thumb').style.left  = `${pct}%`;
+
+  // Metrics
+  document.getElementById('m-risk').textContent    = data.risk_level;
+  document.getElementById('m-conf').textContent    = `${data.confidence_pct}%`;
+  document.getElementById('m-latency').textContent = `${data.latency_ms}ms`;
+
+  // Stats
+  state.total++;
+  if (verdict === 'APPROVED') state.approved++;
+  else if (verdict === 'BLOCKED') state.blocked++;
+  else state.review++;
+
+  const pctOf = n => state.total ? `${((n / state.total) * 100).toFixed(0)}%` : '—';
+  document.getElementById('stat-total').textContent        = state.total;
+  document.getElementById('stat-approved').textContent     = state.approved;
+  document.getElementById('stat-blocked').textContent      = state.blocked;
+  document.getElementById('stat-review').textContent       = state.review;
+  document.getElementById('stat-approved-pct').textContent = pctOf(state.approved);
+  document.getElementById('stat-blocked-pct').textContent  = pctOf(state.blocked);
+  document.getElementById('stat-review-pct').textContent   = pctOf(state.review);
+
+  // History
+  state.history.unshift({ time: new Date(), amount, score, verdict, latency: data.latency_ms });
+  renderHistory();
+}
+
+// ── History table ──────────────────────────────────────────────────────────
+function renderHistory() {
+  const tbody = document.getElementById('history-body');
+  if (!state.history.length) {
+    tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state">No transactions yet.</div></td></tr>`;
+    return;
+  }
+  tbody.innerHTML = state.history.slice(0, 50).map((row, i) => {
+    const scoreClass = row.score >= 0.75 ? 'high' : row.score >= 0.40 ? 'mid' : 'low';
+    return `<tr>
+      <td style="color:var(--muted)">${state.history.length - i}</td>
+      <td>${row.time.toTimeString().slice(0,8)}</td>
+      <td>€${row.amount.toFixed(2)}</td>
+      <td class="score-cell ${scoreClass}">${row.score.toFixed(4)}</td>
+      <td><span class="verdict-badge ${row.verdict}">${row.verdict}</span></td>
+      <td style="color:var(--muted)">${row.latency.toFixed(1)}ms</td>
+    </tr>`;
+  }).join('');
+}
+
+function clearHistory() {
+  state.history = [];
+  state.total = state.approved = state.blocked = state.review = 0;
+  ['stat-total','stat-approved','stat-blocked','stat-review'].forEach(id =>
+    document.getElementById(id).textContent = '0');
+  ['stat-approved-pct','stat-blocked-pct','stat-review-pct'].forEach(id =>
+    document.getElementById(id).textContent = '—');
+  renderHistory();
+
+  const box = document.getElementById('verdict-box');
+  box.className = 'verdict-box';
+  document.getElementById('verdict-label').className = 'verdict-label idle';
+  document.getElementById('verdict-label').textContent = 'AWAITING INPUT';
+  document.getElementById('verdict-score').textContent = '—';
+  document.getElementById('verdict-sub').textContent = 'submit a transaction to score';
+  document.getElementById('score-fill').style.width = '0%';
+  document.getElementById('score-thumb').style.left = '0%';
+  document.getElementById('m-risk').textContent    = '—';
+  document.getElementById('m-conf').textContent    = '—';
+  document.getElementById('m-latency').textContent = '—';
+}
+
+// ── Toast ──────────────────────────────────────────────────────────────────
+function showToast(msg) {
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 4000);
+}
+</script>
+</body>
+</html>
